@@ -1,0 +1,19 @@
+# Virtual environments & Python caches
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Local environment secrets (never commit .env; commit .env.example instead)
+.env
+
+# Local Docker Qdrant volume & runtime trace logs
+qdrant_storage/
+traces/
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+
+# macOS system files
+.DS_Store

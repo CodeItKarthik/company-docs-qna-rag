@@ -1,0 +1,28 @@
+{
+  "benefits_summary.docx": {
+    "allowed_roles": [
+      "intern",
+      "employee",
+      "finance",
+      "executive"
+    ],
+    "department": "hr"
+  },
+  "eng_dev_setup_guide.docx": {
+    "allowed_roles": [
+      "intern",
+      "employee",
+      "executive"
+    ],
+    "department": "engineering"
+  },
+  "legal_ip_assignment.pdf": {
+    "allowed_roles": [
+      "intern",
+      "employee",
+      "finance",
+      "executive"
+    ],
+    "department": "legal"
+  }
+}

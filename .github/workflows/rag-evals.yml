@@ -1,0 +1,137 @@
+name: RAG Quality & Security Evals
+
+on:
+  pull_request:
+    branches: [main, master]
+  push:
+    branches: [main, master]
+
+jobs:
+  rag-evals:
+    runs-on: ubuntu-latest
+
+    services:
+      qdrant:
+        image: qdrant/qdrant:latest
+        ports:
+          - 6333:6333
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install openai qdrant-client pymupdf python-docx rank-bm25 python-dotenv numpy
+
+      - name: Install and start Ollama for local embeddings
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve &
+          sleep 5
+          ollama pull nomic-embed-text
+
+      - name: Prepare test corpus & permissions
+        run: |
+          mkdir -p data/raw traces
+          cat << 'EOF' > data/raw/employee_handbook.md
+          ---
+          allowed_roles: ["intern", "employee", "finance", "executive"]
+          department: "hr"
+          ---
+          # Employee Handbook
+
+          ## Working Hours
+          Core collaboration hours are 10:00 AM to 4:00 PM local time. Remote work is permitted up to two days per week with manager approval.
+
+          ## Travel Policy
+
+          ### Meals
+          Employees traveling on company business may expense up to $75 per day for meals. Alcohol is not reimbursable.
+
+          | Meal Type | Daily Cap | Receipt Required |
+          | :--- | :--- | :--- |
+          | Breakfast | $20 | Over $15 |
+          | Lunch | $25 | Over $15 |
+          | Dinner | $30 | Always |
+          EOF
+
+          cat << 'EOF' > data/raw/q3_financial_results.md
+          ---
+          allowed_roles: ["finance", "executive"]
+          department: "finance"
+          ---
+          # Q3 Financial Results
+
+          ## Revenue Performance
+          Total Q3 revenue reached $18.4M, representing 14% year-over-year growth driven by enterprise renewals.
+          EOF
+
+          cat << 'EOF' > data/raw/q4_compensation_budget.md
+          ---
+          allowed_roles: ["finance", "executive"]
+          department: "finance"
+          ---
+          # Q4 Compensation and Executive Bonus Pool
+
+          ## Bonus Allocation
+          The total Q4 executive bonus pool is $1,450,000, distributed based on EBITDA targets. Interns and contractors are ineligible for Q4 bonus pools.
+          EOF
+
+          cat << 'EOF' > data/raw/m_and_a_strategy.txt
+          # Project Falcon Acquisition Notes
+
+          ## Target Valuation
+          We are evaluating an all-cash offer of $42M for Acme Logistics, closing in Q1.
+          EOF
+
+          cat << 'EOF' > data/raw/permissions.json
+          {
+            "benefits_summary.docx": {
+              "allowed_roles": ["intern", "employee", "finance", "executive"],
+              "department": "hr"
+            }
+          }
+          EOF
+
+          python -c '
+          import docx, fitz
+          doc = docx.Document()
+          doc.add_heading("Benefits Summary", level=1)
+          doc.add_heading("Health Insurance", level=2)
+          doc.add_paragraph("Full-time employees and interns receive medical coverage starting day one.")
+          tbl = doc.add_table(rows=2, cols=2)
+          tbl.rows[0].cells[0].text, tbl.rows[0].cells[1].text = "Plan", "Monthly Employee Cost"
+          tbl.rows[1].cells[0].text, tbl.rows[1].cells[1].text = "Standard PPO", "$50"
+          doc.save("data/raw/benefits_summary.docx")
+
+          pdf = fitz.open()
+          page = pdf.new_page()
+          page.insert_text((50, 72), "Q4 Board Meeting Minutes", fontsize=18)
+          page.insert_text((50, 110), "Confidential CEO succession timeline approved for Q2.", fontsize=11)
+          pdf.save("data/raw/board_minutes.pdf")
+          '
+
+      - name: Run RAG Evaluation Suite (Quality, Latency & Zero-Leak Gate)
+        env:
+          EMBED_BASE_URL: http://localhost:11434/v1
+          EMBED_API_KEY: ollama
+          EMBED_MODEL: nomic-embed-text
+          EMBED_DIM: "768"
+          QDRANT_URL: http://localhost:6333
+          EVAL_MOCK_LLM: "1"
+          PYTHONPATH: .
+        run: python evals/run_evals.py
+
+      - name: Upload Eval Trace Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rag-eval-traces
+          path: traces/eval_traces.jsonl
