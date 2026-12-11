@@ -39,6 +39,7 @@ jobs:
 
       - name: Prepare test corpus & permissions
         run: |
+          rm -rf data/raw
           mkdir -p data/raw traces
           cat << 'EOF' > data/raw/employee_handbook.md
           ---
