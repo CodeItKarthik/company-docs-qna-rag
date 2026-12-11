@@ -78,27 +78,26 @@ class GroundedQAEngine:
             "do", "did", "that", "we", "it", "this", "under", "as", "per",
             "over",
         }
+        token_pattern = r"\b(?:[a-z0-9]{3,}|[a-z]\d+)\b"
         q_keywords = {
             normalize(token)
-            for token in re.findall(r"\b[a-z0-9]{3,}\b", question.lower())
+            for token in re.findall(token_pattern, question.lower())
             if token not in stopwords
         }
         generic_keywords = {
             "daily", "monthly", "annual", "total", "year", "growth", "revenue",
             "limit", "cap", "receipt", "rule", "cost", "plan", "amount", "pool",
             "bonus", "target", "valuation",
+            "company", "day", "days", "travel", "meal",
         }
 
         best_candidate: tuple[int, str] | None = None
         for idx, chunk in enumerate(chunks, start=1):
             body_lines: list[str] = []
-            lines = chunk["text"].splitlines()[1:]
+            lines = [line.strip() for line in chunk["text"].splitlines()[1:] if line.strip()]
             line_index = 0
             while line_index < len(lines):
-                line = lines[line_index].strip()
-                if not line:
-                    line_index += 1
-                    continue
+                line = lines[line_index]
                 if not line.startswith("|"):
                     body_lines.extend(re.split(r"(?<=[.!?])\s+", line))
                     line_index += 1
@@ -108,21 +107,31 @@ class GroundedQAEngine:
                 while line_index < len(lines) and lines[line_index].strip().startswith("|"):
                     table_lines.append(lines[line_index].strip())
                     line_index += 1
-                for row_index, row in enumerate(table_lines):
-                    cells = [cell.strip() for cell in row.strip("|").split("|")]
+                rows = [
+                    [cell.strip() for cell in row.strip("|").split("|")]
+                    for row in table_lines
+                ]
+                headers: list[str] | None = None
+                for row_index, cells in enumerate(rows):
                     if all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
                         continue
-                    if row_index + 1 < len(table_lines) and all(
-                        re.fullmatch(r":?-{3,}:?", cell.strip())
-                        for cell in table_lines[row_index + 1].strip("|").split("|")
+                    if row_index + 1 < len(rows) and all(
+                        re.fullmatch(r":?-{3,}:?", cell)
+                        for cell in rows[row_index + 1]
                     ):
+                        headers = cells
                         continue
-                    body_lines.append(": ".join(cells))
+                    if headers and len(headers) == len(cells):
+                        body_lines.append(": ".join(
+                            f"{header}: {cell}" for header, cell in zip(headers, cells)
+                        ))
+                    else:
+                        body_lines.append(": ".join(cells))
 
             metadata = f"{chunk.get('title', '')} {chunk.get('heading_path', '')}"
             metadata_tokens = {
                 normalize(token)
-                for token in re.findall(r"\b[a-z0-9]{3,}\b", metadata.lower())
+                for token in re.findall(token_pattern, metadata.lower())
             }
             metadata_overlap = q_keywords & metadata_tokens
             for line in body_lines:
@@ -131,10 +140,14 @@ class GroundedQAEngine:
                     continue
                 line_tokens = {
                     normalize(token)
-                    for token in re.findall(r"\b[a-z0-9]{3,}\b", line.lower())
+                    for token in re.findall(token_pattern, line.lower())
                 }
                 overlap = q_keywords & line_tokens
-                if not overlap and len(metadata_overlap) < 2:
+                if (
+                    len(overlap - generic_keywords) < 2
+                    and len(metadata_overlap) < 2
+                    and len(overlap) < 3
+                ):
                     continue
 
                 score = (
