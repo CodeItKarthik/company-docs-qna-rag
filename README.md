@@ -193,3 +193,4 @@ See [`notebooks/rag_experiments.ipynb`](notebooks/rag_experiments.ipynb) for det
 1. **Structure-Aware vs. Fixed-Size Chunking:** Eliminating mid-row table splits and preserving heading paths.
 2. **Semantic-Only vs. Keyword-Only (BM25) vs. Hybrid RRF:** Demonstrating improved `Recall@1` and `MRR` over single-modality retrieval.
 3. **Iterative Eval Failure Fixes:** Resolving mid-table citation truncation, `qwen3:8b` reasoning-token latency spikes (`98.5s` → `0.89s` P95), distractor over-citation (`top_k=5` → `top_k=3`), and faithfulness phrasing drift.
+

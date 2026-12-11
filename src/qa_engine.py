@@ -61,29 +61,107 @@ class GroundedQAEngine:
 
     def _synthesize_mock(self, question: str, chunks: list[dict[str, Any]]) -> str:
         """Deterministic grounded synthesizer for fast offline/CI eval runs without GPU."""
-        q_tokens = set(re.findall(r"\b[a-z0-9]{3,}\b", question.lower()))
-        stopwords = {"what", "when", "where", "which", "who", "how", "the", "for", "and", "are", "was", "does", "can"}
-        q_keywords = q_tokens - stopwords
+        def normalize(token: str) -> str:
+            if token.endswith("ing") and len(token) > 5:
+                token = token[:-3]
+                if len(token) > 2 and token[-1] == token[-2]:
+                    token = token[:-1]
+            elif token.endswith("ies") and len(token) > 4:
+                token = token[:-3] + "y"
+            elif token.endswith("s") and len(token) > 4:
+                token = token[:-1]
+            return token
 
-        best_sentences: list[str] = []
+        stopwords = {
+            "what", "when", "where", "which", "who", "how", "the", "for", "and",
+            "are", "was", "does", "can", "is", "a", "of", "to", "in", "on",
+            "do", "did", "that", "we", "it", "this", "under", "as", "per",
+            "over",
+        }
+        token_pattern = r"\b(?:[a-z0-9]{3,}|[a-z]\d+)\b"
+        q_keywords = {
+            normalize(token)
+            for token in re.findall(token_pattern, question.lower())
+            if token not in stopwords
+        }
+        generic_keywords = {
+            "daily", "monthly", "annual", "total", "year", "growth", "revenue",
+            "limit", "cap", "receipt", "rule", "cost", "plan", "amount", "pool",
+            "bonus", "target", "valuation",
+            "company", "day", "days", "travel", "meal",
+        }
+
+        best_candidate: tuple[int, str] | None = None
         for idx, chunk in enumerate(chunks, start=1):
-            body_lines = [
-                ln.strip() for ln in chunk["text"].splitlines()[1:]
-                if ln.strip() and not ln.strip().startswith("| ---")
-            ]
-            for line in body_lines:
-                line_tokens = set(re.findall(r"\b[a-z0-9]{3,}\b", line.lower()))
-                overlap = len(q_keywords & line_tokens)
-                if overlap >= max(1, min(2, len(q_keywords))):
-                    clean_line = line.strip("| ").replace(" | ", ": ")
-                    best_sentences.append(f"{clean_line} [{idx}].")
-                    break
-            if len(best_sentences) >= 2:
-                break
+            body_lines: list[str] = []
+            lines = [line.strip() for line in chunk["text"].splitlines()[1:] if line.strip()]
+            line_index = 0
+            while line_index < len(lines):
+                line = lines[line_index]
+                if not line.startswith("|"):
+                    body_lines.extend(re.split(r"(?<=[.!?])\s+", line))
+                    line_index += 1
+                    continue
 
-        if not best_sentences:
+                table_lines: list[str] = []
+                while line_index < len(lines) and lines[line_index].strip().startswith("|"):
+                    table_lines.append(lines[line_index].strip())
+                    line_index += 1
+                rows = [
+                    [cell.strip() for cell in row.strip("|").split("|")]
+                    for row in table_lines
+                ]
+                headers: list[str] | None = None
+                for row_index, cells in enumerate(rows):
+                    if all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
+                        continue
+                    if row_index + 1 < len(rows) and all(
+                        re.fullmatch(r":?-{3,}:?", cell)
+                        for cell in rows[row_index + 1]
+                    ):
+                        headers = cells
+                        continue
+                    if headers and len(headers) == len(cells):
+                        body_lines.append(": ".join(
+                            f"{header}: {cell}" for header, cell in zip(headers, cells)
+                        ))
+                    else:
+                        body_lines.append(": ".join(cells))
+
+            metadata = f"{chunk.get('title', '')} {chunk.get('heading_path', '')}"
+            metadata_tokens = {
+                normalize(token)
+                for token in re.findall(token_pattern, metadata.lower())
+            }
+            metadata_overlap = q_keywords & metadata_tokens
+            for line in body_lines:
+                line = line.strip()
+                if not line:
+                    continue
+                line_tokens = {
+                    normalize(token)
+                    for token in re.findall(token_pattern, line.lower())
+                }
+                overlap = q_keywords & line_tokens
+                if (
+                    len(overlap - generic_keywords) < 2
+                    and len(metadata_overlap) < 2
+                    and len(overlap) < 3
+                ):
+                    continue
+
+                score = (
+                    4 * len(overlap - generic_keywords)
+                    + 2 * len(overlap)
+                    + 2 * len(metadata_overlap)
+                )
+                candidate = (score, f"{line.rstrip('.')} [{idx}].")
+                if best_candidate is None or candidate[0] > best_candidate[0]:
+                    best_candidate = candidate
+
+        if best_candidate is None:
             return REFUSAL_MESSAGE
-        return " ".join(best_sentences)
+        return best_candidate[1]
 
     def _call_llm(self, user_prompt: str, chunks: list[dict[str, Any]], question: str) -> str:
         if self.mock_llm:
