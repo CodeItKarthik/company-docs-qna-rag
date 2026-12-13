@@ -435,7 +435,7 @@ class CompanyRAGPipeline:
         )
         semantic_hits = self.qdrant.query_points(
             collection_name=self.collection_name,
-            query=query_vector,
+            # query=query_vector,
             query_filter=rbac_filter,
             limit=top_k * 3,
         ).points
